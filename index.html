@@ -5,67 +5,143 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aventa AI — One Platform</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
-  video { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: contain; background: #000; }
-  #hint {
-    position: fixed; left: 50%; bottom: 6vh; transform: translateX(-50%);
-    font: 500 2.2vh/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    color: #fff; background: rgba(0,0,0,.55); padding: 1.2vh 2.4vh; border-radius: 99px;
+  html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  video { position: fixed; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  .msg {
+    position: fixed; left: 50%; transform: translateX(-50%); white-space: pre-line; text-align: center;
+    font: 500 28px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    color: #fff; background: rgba(0,0,0,.7); padding: 14px 28px; border-radius: 18px;
     transition: opacity .6s; pointer-events: none;
   }
-  #hint.hide { opacity: 0; }
+  #hint { bottom: 6%; }
+  #start { top: 50%; margin-top: -60px; font-size: 44px; padding: 28px 52px; background: rgba(0,0,0,.8); }
+  #diag { top: 3%; font: 18px/1.4 monospace; text-align: left; }
+  .hide { opacity: 0; }
+  .gone { display: none; }
 </style>
 </head>
 <body>
-<video id="v" src="film.mp4" poster="poster.jpg" autoplay muted loop playsinline preload="auto"></video>
-<div id="hint">OK / клик — звук и полный экран</div>
+<video id="v" src="film-1080.mp4" poster="poster.jpg" autoplay muted loop playsinline webkit-playsinline preload="auto"></video>
+<div id="start" class="msg gone">▶  Нажмите OK, чтобы запустить</div>
+<div id="hint" class="msg hide"></div>
+<div id="diag" class="msg gone"></div>
 <script>
-  const v = document.getElementById('v');
-  const hint = document.getElementById('hint');
-  const play = () => v.play().catch(() => {});
+(function () {
+  var SOURCES = ['film-1080.mp4', 'film-720.mp4'];
+  var srcIndex = 0;
+  var v = document.getElementById('v');
+  var startEl = document.getElementById('start');
+  var hintEl = document.getElementById('hint');
+  var diagEl = document.getElementById('diag');
+  var debug = /[?&]debug/.test(location.search);
+  var hintTimer = null;
 
-  // Hide the hint after a few seconds.
-  setTimeout(() => hint.classList.add('hide'), 6000);
+  v.muted = true;
+  v.defaultMuted = true;
 
-  // Remote OK / Enter / click: toggle sound and go fullscreen.
-  function toggle() {
-    v.muted = !v.muted;
-    const el = document.documentElement;
-    const fs = el.requestFullscreen || el.webkitRequestFullscreen;
-    if (fs && !document.fullscreenElement && !document.webkitFullscreenElement) {
-      try { const p = fs.call(el); if (p && p.catch) p.catch(() => {}); } catch (e) {}
-    }
-    hint.textContent = v.muted ? 'Звук выключен' : 'Звук включён';
-    hint.classList.remove('hide');
-    clearTimeout(toggle.t);
-    toggle.t = setTimeout(() => hint.classList.add('hide'), 2000);
-    play();
+  function show(el) { el.className = el.className.replace(/\s*\b(gone|hide)\b/g, ''); }
+  function gone(el) { if (!/\bgone\b/.test(el.className)) el.className += ' gone'; }
+
+  function hint(text, ms) {
+    hintEl.textContent = text;
+    show(hintEl);
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(function () { hintEl.className += ' hide'; }, ms || 2500);
   }
-  document.addEventListener('click', toggle);
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Enter' || e.key === ' ' || e.keyCode === 13) toggle();
+
+  function play() {
+    var p;
+    try { p = v.play(); } catch (e) { show(startEl); return; }
+    if (p && p.then) {
+      p.then(function () { gone(startEl); }, function (err) {
+        // Autoplay blocked: wait for one press of OK on the remote.
+        if (err && err.name === 'NotAllowedError') show(startEl);
+      });
+    }
+  }
+
+  function goFullscreen() {
+    var el = document.documentElement;
+    var fs = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen;
+    if (fs && !document.fullscreenElement && !document.webkitFullscreenElement) {
+      try { var r = fs.call(el); if (r && r.catch) r.catch(function () {}); } catch (e) {}
+    }
+  }
+
+  function press() {
+    goFullscreen();
+    if (v.paused || !/\bgone\b/.test(startEl.className)) {
+      gone(startEl);
+      play();
+      hint('Нажмите OK ещё раз — включить звук', 3000);
+      return;
+    }
+    v.muted = !v.muted;
+    hint(v.muted ? 'Звук выключен' : 'Звук включён');
+  }
+
+  document.addEventListener('click', press);
+  document.addEventListener('keydown', function (e) {
+    var k = e.keyCode;
+    if (k === 13 || k === 32 || k === 415 || k === 10252) press(); // OK, Space, Play, Play/Pause
   });
 
-  // Safety net for TV browsers: restart on end (if loop is ignored), recover from stalls and errors.
-  v.addEventListener('ended', () => { v.currentTime = 0; play(); });
-  v.addEventListener('pause', () => setTimeout(play, 500));
-  v.addEventListener('error', () => setTimeout(() => location.reload(), 5000));
-  let last = -1, still = 0;
-  setInterval(() => {
-    if (v.currentTime === last && !v.paused) {
-      if (++still >= 3) { v.load(); play(); still = 0; }
-    } else still = 0;
+  // Fall back to the lighter 720p file if the TV cannot decode 1080p.
+  v.addEventListener('error', function () {
+    if (srcIndex < SOURCES.length - 1) {
+      srcIndex++;
+      v.src = SOURCES[srcIndex];
+      v.load();
+      play();
+    } else {
+      showDiag(true);
+      setTimeout(function () { location.reload(); }, 30000);
+    }
+  });
+
+  v.addEventListener('playing', function () { gone(startEl); if (!debug) gone(diagEl); });
+  v.addEventListener('ended', function () { v.currentTime = 0; play(); });
+  v.addEventListener('pause', function () { if (!v.ended) setTimeout(play, 1000); });
+  v.addEventListener('canplay', play);
+
+  // Diagnostics: shown with ?debug, or automatically if nothing plays after 12 s.
+  function showDiag(force) {
+    if (!force && !debug && !v.paused && v.currentTime > 0) return;
+    var err = v.error ? ('код ' + v.error.code + (v.error.message ? ' — ' + v.error.message : '')) : 'нет';
+    diagEl.textContent =
+      'файл: ' + SOURCES[srcIndex] + '\n' +
+      'ошибка: ' + err + '\n' +
+      'readyState: ' + v.readyState + '  networkState: ' + v.networkState + '\n' +
+      'время: ' + v.currentTime.toFixed(1) + ' / ' + (v.duration || 0).toFixed(1) + '  paused: ' + v.paused + '\n' +
+      'H.264 High: ' + (v.canPlayType('video/mp4; codecs="avc1.64002A, mp4a.40.2"') || 'нет') +
+      '  Main: ' + (v.canPlayType('video/mp4; codecs="avc1.4D401F, mp4a.40.2"') || 'нет') + '\n' +
+      navigator.userAgent;
+    show(diagEl);
+  }
+  setTimeout(function () { showDiag(false); }, 12000);
+  if (debug) setInterval(function () { showDiag(true); }, 1000);
+
+  // Watchdog: if playback is frozen for 45 s, reload the page.
+  var last = -1, frozen = 0;
+  setInterval(function () {
+    if (!v.paused && v.currentTime === last) {
+      frozen += 5;
+      if (frozen >= 45) location.reload();
+    } else frozen = 0;
     last = v.currentTime;
   }, 5000);
 
-  // Keep the screen awake where the Wake Lock API exists.
-  async function wake() {
-    try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) {}
+  // Keep the screen awake where supported.
+  function wake() {
+    try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function () {}); } catch (e) {}
   }
   wake();
-  document.addEventListener('visibilitychange', () => {
+  document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible') { wake(); play(); }
   });
+
+  play();
+})();
 </script>
 </body>
 </html>
